@@ -1,0 +1,87 @@
+name: Android CI Build - Najm
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APK_REPO_PATH: builds/app-debug.apk
+
+jobs:
+  build-debug:
+    name: Build Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+
+      - name: Generate debug keystore
+        shell: bash
+        run: |
+          set -e
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Locate APK
+        shell: bash
+        run: |
+          set -e
+          APK="$(find . -type f -path '*/build/outputs/apk/debug/*.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "No debug APK was found."
+            exit 1
+          fi
+          echo "APK=$APK"
+          mkdir -p builds
+          cp "$APK" "$APK_REPO_PATH"
+          ls -lh "$APK_REPO_PATH"
+
+      - name: Save APK into repository
+        shell: bash
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$APK_REPO_PATH"
+
+          if git diff --cached --quiet; then
+            echo "No APK changes to commit."
+            exit 0
+          fi
+
+          git commit -m "build: update debug APK"
+          git push origin HEAD:main
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: builds/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
